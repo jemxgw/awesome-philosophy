@@ -1,0 +1,218 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+\usepackage{fontspec}
+\usepackage{xeCJK}
+\usepackage{tikz}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+\setCJKmainfont{Hiragino Sans GB}
+\usetheme{Madrid}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+
+\title{A Mathematical Framework for Transformer Circuits}
+\subtitle{论文讲稿，并结合 Hinton 哥德尔讲座重读}
+\author{Awesome Philosophy}
+\date{Paper 01}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{这份材料怎么用}
+  \begin{itemize}
+    \item 论文：Elhage, Nanda, Olsson 等，Anthropic，2021
+    \item 相关演讲：Hinton, Vienna Godel Lecture 2026
+    \item 演讲不是论文讲解，而是意义、transformer 与符号路线的对照文本
+    \item 顺序：先看机制和图，再看例子，最后用演讲重读论文
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{论文要回答什么}
+  \begin{itemize}
+    \item 大模型会出现训练时未被发现的行为
+    \item 机制可解释性：把内部计算还原成可读算法
+    \item 策略：先研究至多两层、只有注意力的玩具模型
+    \item 目标：找到以后还能用于更大模型的电路模式
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{三条核心主张}
+  \begin{enumerate}
+    \item 残差流是通信通道，各层读取后再把结果加回去
+    \item 注意力头可拆成 QK 与 OV：看哪里，和搬运什么
+    \item 两层模型通过头的组合形成 induction head
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{残差流}
+  \centering
+  \begin{tikzpicture}[
+    box/.style={draw, rounded corners, align=center, minimum height=8mm, inner sep=4pt},
+    arr/.style={-{Latex}, thick}
+  ]
+    \node[box] (tok) {Token};
+    \node[box, right=6mm of tok] (emb) {Embedding};
+    \node[box, right=6mm of emb] (rs) {Residual\\stream};
+    \node[box, above=7mm of rs] (attn) {Attention\\heads};
+    \node[box, right=6mm of rs] (un) {Unembed};
+    \node[box, right=6mm of un] (log) {Logits};
+    \draw[arr] (tok) -- (emb);
+    \draw[arr] (emb) -- (rs);
+    \draw[arr] (rs) -- (attn);
+    \draw[arr] (attn) -- (rs);
+    \draw[arr] (rs) -- (un);
+    \draw[arr] (un) -- (log);
+  \end{tikzpicture}
+
+  \vspace{4mm}
+  \begin{itemize}
+    \item 层不覆盖向量，只写入增量
+    \item 因此可以追踪“谁写了哪个子空间”
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{QK 与 OV}
+  \centering
+  \begin{tikzpicture}[
+    box/.style={draw, rounded corners, align=center, minimum height=8mm, inner sep=4pt},
+    arr/.style={-{Latex}, thick}
+  ]
+    \node[box] (src) {Source residual};
+    \node[box, below=8mm of src] (dst) {Current residual};
+    \node[box, right=10mm of src] (qk) {QK circuit\\where to read};
+    \node[box, right=10mm of dst] (ov) {OV circuit\\what to write};
+    \node[box, right=12mm of qk] (out) {Add to current\\residual};
+    \draw[arr] (src) -- (qk);
+    \draw[arr] (dst) -- (qk);
+    \draw[arr] (src) -- (ov);
+    \draw[arr] (qk) -- (out);
+    \draw[arr] (ov) -- (out);
+  \end{tikzpicture}
+
+  \vspace{3mm}
+  \small
+  \(W_{QK}=W_Q^\top W_K\) 决定位置；\(W_{OV}=W_O W_V\) 决定内容。
+\end{frame}
+
+\begin{frame}{零层：只能做 bigram}
+  \begin{itemize}
+    \item 路径：token \(\rightarrow W_E \rightarrow W_U \rightarrow\) logits
+    \item 只能根据当前 token 预测下一个 token
+    \item 例子：看到 \texttt{Barack}，提高 \texttt{Obama}
+    \item 看不到更早的上下文
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{一层：skip-trigram}
+  \begin{itemize}
+    \item 形状：\(A \ldots B \rightarrow C\)
+    \item 当前 token \(B\) 回看 earlier token \(A\)，改变下一个 token \(C\)
+    \item 复制例子：先出现 \texttt{ Ralph}，后出现拆开的 \texttt{R}，再预测 \texttt{alph}
+    \item 这是粗的上下文学习，但还不知道上次这个词后面跟了什么
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{两层：induction head}
+  \[
+    [a][b]\ \ldots\ [a]\ \rightarrow\ [b]
+  \]
+  \begin{itemize}
+    \item 第一层 previous-token head 把前一个 token 写到当前 residual
+    \item 第二层用这份错位后的信息做 key
+    \item 当前若是 \(a\)，就找到上次 \(a\)，并复制它后面的 \(b\)
+    \item 一层复制是 \([b]\ldots[a]\rightarrow[b]\)，两层才是按上次用法续写
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{例子：Harry Potter 段落}
+  \begin{block}{短片段}
+    The Dursleys had a small son. The Potters had a small son, too.
+  \end{block}
+  \begin{itemize}
+    \item 再次看到 \texttt{small} 时，induction head 回到第一次的 \texttt{small}
+    \item 然后提高 \texttt{son} 的概率
+    \item 论文还检查了 \texttt{Dursley}、\texttt{Potter} 被拆成多个 token 的情况
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{更强检验：随机重复}
+  \begin{itemize}
+    \item 把一段随机 token 重复三遍
+    \item 若第二次、第三次仍能预测下一个随机 token
+    \item 说明头抓住的是“重复序列会再出现”
+    \item 而不是英语搭配本身
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{论文没有证明的事}
+  \begin{itemize}
+    \item 玩具模型没有 MLP
+    \item 忽略了 bias 与 layer norm
+    \item 两层 induction 不能直接等同于大模型的全部上下文学习
+    \item 完整逆向大模型仍然很远
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{相关演讲在说什么}
+  \begin{itemize}
+    \item 符号 AI 重推理与符号操作；神经网络重连接强度的学习
+    \item 词义可看成特征向量：\texttt{cat} 与 \texttt{dog} 相近
+    \item 理解句子：微调各词向量，让它们互相契合
+    \item 多头注意力被比作不同颜色的手和手套
+    \item Hinton 自己说：这个比喻并不精确
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{用演讲重读论文}
+  \begin{itemize}
+    \item 词向量变形 \(\leftrightarrow\) 残差流被逐层改写
+    \item 手和手套对上 \(\leftrightarrow\) QK 决定看哪里
+    \item 对上之后传递什么 \(\leftrightarrow\) OV 决定写回什么
+    \item 短语表 / bigram \(\leftrightarrow\) 零层模型
+    \item 上下文中的重复结构 \(\leftrightarrow\) induction head
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{演讲需要被论文校正}
+  \begin{itemize}
+    \item 注意力不是全有或全无
+    \item 各层权重不同
+    \item 头与头是相加，不是互相覆盖
+    \item 关键对象是低秩矩阵 \(W_{QK}\) 与 \(W_{OV}\)
+    \item 两层跃迁来自头的组合，尤其是 induction
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{和本仓库两条路线的关系}
+  \begin{itemize}
+    \item 语言哲学：意义随使用和上下文确定
+    \item 逻辑：规则、有效推理、形式结构
+    \item 这篇论文给出中间对象：向量运算中可还原的算法片段
+    \item 学习顺序：演讲建立图像，论文校正机制，例子检查机制
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{复述检查}
+  \begin{enumerate}
+    \item 零层模型为什么只能表示 bigram？
+    \item \(A\ldots B\rightarrow C\) 中，QK 与 OV 各管哪一段？
+    \item induction head 为什么至少需要两层？
+    \item 再次看到 \texttt{small} 时，它在找什么？
+    \item “手和手套”对应哪两个电路？漏掉了什么？
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{来源}
+  \small
+  \begin{itemize}
+    \item 论文：\url{https://transformer-circuits.pub/2021/framework/index.html}
+    \item 演讲：\url{https://www.youtube.com/watch?v=TNffIt8eRb0}
+    \item 译文：\url{https://mp.weixin.qq.com/s/De_OzKtJq6-E_DmkFaxhZQ}
+  \end{itemize}
+\end{frame}
+
+\end{document}
